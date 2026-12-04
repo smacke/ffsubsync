@@ -62,6 +62,12 @@ class _FakeProcess:
     def __init__(self, stdout):
         self.stdout = stdout
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
     def wait(self):
         return 0
 

@@ -550,7 +550,7 @@ class VideoSpeechTransformer(TransformerMixin):
             ffmpeg_args.extend(
                 ["-t", str(timedelta(seconds=self.max_duration_seconds))]
             )
-        ffmpeg_args.extend(["-loglevel", "fatal", "-nostdin", "-i", fname])
+        ffmpeg_args.extend(["-loglevel", "error", "-nostdin", "-i", fname])
         if self.ref_stream is not None and self.ref_stream.startswith("0:a:"):
             ffmpeg_args.extend(["-map", self.ref_stream])
         ffmpeg_args.extend(
@@ -688,7 +688,6 @@ class VideoSpeechTransformer(TransformerMixin):
             raise ValueError("unknown vad: %s" % self.vad)
         media_bstring: List[np.ndarray] = []
         ffmpeg_args = self._build_ffmpeg_args(fname)
-        process = subprocess.Popen(ffmpeg_args, **subprocess_args(include_stdout=True))
         bytes_per_frame = 2
         frames_per_window = bytes_per_frame * self.frame_rate // self.sample_rate
         windows_per_buffer = 10000
@@ -712,8 +711,11 @@ class VideoSpeechTransformer(TransformerMixin):
 
         assert redirect_stderr is not None
         pbar_output = io.StringIO()
-        with redirect_stderr(pbar_output):
-            with tqdm.tqdm(
+        # Keep stderr out of a pipe so FFmpeg cannot block while we stream PCM.
+        with redirect_stderr(pbar_output), tempfile.TemporaryFile() as ffmpeg_stderr:
+            process_args = subprocess_args(include_stdout=True)
+            process_args["stderr"] = ffmpeg_stderr
+            with subprocess.Popen(ffmpeg_args, **process_args) as process, tqdm.tqdm(
                 total=total_duration, disable=self.vlc_mode, **tqdm_extra_args
             ) as pbar:
                 while True:
@@ -753,7 +755,16 @@ class VideoSpeechTransformer(TransformerMixin):
                     if "silero" not in self.vad and "fused" not in self.vad:
                         in_bytes = np.frombuffer(in_bytes, np.uint8)
                     media_bstring.append(detector(in_bytes))
-        process.wait()
+                return_code = process.wait()
+            if return_code != 0:
+                size = ffmpeg_stderr.seek(0, os.SEEK_END)
+                ffmpeg_stderr.seek(max(0, size - 4096))
+                detail = ffmpeg_stderr.read().decode("utf-8", errors="replace").strip()
+                message = (
+                    f"ffmpeg audio extraction failed using {ffmpeg_args[0]!r} "
+                    f"(exit code {return_code})"
+                )
+                raise ValueError(f"{message}:\n{detail}" if detail else message)
         if len(media_bstring) == 0:
             raise ValueError(
                 "Unable to detect speech. "
