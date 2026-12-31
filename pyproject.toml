@@ -1,6 +1,6 @@
 [project]
 name = "ffsubsync"
-dynamic = ["authors", "classifiers", "dependencies", "license", "readme", "scripts", "version"]
+dynamic = ["authors", "classifiers", "dependencies", "license", "optional-dependencies", "readme", "scripts", "version"]
 
 [tool.black]
 line-length = 88
