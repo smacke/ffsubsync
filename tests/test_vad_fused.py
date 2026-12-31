@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
 import builtins
+import contextlib
+import sys
+import types
 
 import numpy as np
 import pytest
@@ -65,6 +68,50 @@ def test_silero_raises_clear_error_when_torch_missing(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", fake_import)
     with pytest.raises(ImportError):
         st._make_silero_detector(100, 48000, 0.0)
+
+
+def _stub_torch(monkeypatch, model):
+    """Install a minimal fake torch whose hub returns ``model``."""
+    torch = types.ModuleType("torch")
+    torch.FloatTensor = np.asarray
+    torch.no_grad = contextlib.nullcontext
+    torch.hub = types.SimpleNamespace(load=lambda **_: (model, None))
+    monkeypatch.setitem(sys.modules, "torch", torch)
+
+
+def _strict_silero_model(window, frame_rate):
+    """Like silero-vad v5+, reject everything but 32 ms windows."""
+    assert len(window) * 1000 == 32 * frame_rate
+    return np.float64(np.abs(window).max() > 0.1)
+
+
+@pytest.mark.parametrize("frame_rate", [8000, 16000, 32000, 48000])
+def test_silero_window_size_and_timing(monkeypatch, frame_rate):
+    _stub_torch(monkeypatch, _strict_silero_model)
+    detector = st._make_silero_detector(100, frame_rate, 0.0)
+    # 1 s of silence, 1 s of "speech", 1 s of silence
+    audio = np.zeros(3 * frame_rate, dtype=np.int16)
+    audio[frame_rate : 2 * frame_rate] = 1 << 14
+    result = detector(audio.tobytes())
+    assert len(result) == 300
+    # transitions are accurate to one 32 ms model window
+    assert np.all(result[:96] == 0.0)
+    assert np.all(result[100:200] == 1.0)
+    assert np.all(result[204:] == 0.0)
+
+
+@pytest.mark.parametrize("num_frames", [0, 1, 479, 480, 481, 1536, 1537, 48000])
+def test_silero_output_length(monkeypatch, num_frames):
+    _stub_torch(monkeypatch, _strict_silero_model)
+    detector = st._make_silero_detector(100, 48000, 0.0)
+    result = detector(np.zeros(num_frames, dtype=np.int16).tobytes())
+    assert len(result) == (num_frames + 479) // 480
+
+
+def test_silero_applies_non_speech_label(monkeypatch):
+    _stub_torch(monkeypatch, lambda window, frame_rate: np.float64(0.5))
+    detector = st._make_silero_detector(100, 48000, 0.2)
+    assert np.allclose(detector(np.zeros(4800, dtype=np.int16).tobytes()), 0.6)
 
 
 @pytest.mark.parametrize(
