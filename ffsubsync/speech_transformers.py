@@ -191,50 +191,61 @@ def _make_silero_detector(
 ) -> Callable[[bytes], np.ndarray]:
     try:
         import torch
+        from silero_vad import load_silero_vad
     except ImportError as e:
         logger.error(
-            "Error: the silero VAD requires PyTorch, which is not installed!\n"
-            "        Install it with `pip install ffsubsync[torch]`, or install\n"
-            "        torch directly with `pip install torch` (see https://pytorch.org\n"
-            "        for platform-specific instructions). torch is an optional\n"
-            "        dependency and is not installed with ffsubsync by default."
+            "Error: the silero VAD requires PyTorch and the silero-vad package,\n"
+            "        which are not both installed! Install them with\n"
+            "        `pip install ffsubsync[torch]` (see https://pytorch.org for\n"
+            "        platform-specific torch instructions). They are optional\n"
+            "        dependencies and are not installed with ffsubsync by default."
         )
         raise e
 
+    if frame_rate != 8000 and (frame_rate <= 0 or frame_rate % 16000 != 0):
+        raise ValueError(
+            "the silero VAD requires a frame rate of 8000 or a multiple of 16000, got %d"
+            % frame_rate
+        )
+
     window_duration = 1.0 / sample_rate  # duration in seconds
     frames_per_window = int(window_duration * frame_rate + 0.5)
-    bytes_per_frame = 1
+    # silero-vad only accepts windows of exactly 32 ms (512 samples at 16 kHz,
+    # 256 at 8 kHz; it decimates multiples of 16 kHz by itself), so the model can't
+    # be run directly on the (10 ms) output windows
+    frames_per_model_window = frame_rate * 32 // 1000
 
-    model, _ = torch.hub.load(
-        repo_or_dir="snakers4/silero-vad",
-        model="silero_vad",
-        force_reload=False,
-        onnx=False,
-    )
+    # the package ships the model, while torch.hub would download it on first use and
+    # ask for confirmation on stdin
+    model = load_silero_vad()
 
     exception_logged = False
 
     def _detect(asegment) -> np.ndarray:
         asegment = np.frombuffer(asegment, np.int16).astype(np.float32) / (1 << 15)
-        asegment = torch.FloatTensor(asegment)
-        media_bstring = []
-        failures = 0
-        for start in range(0, len(asegment) // bytes_per_frame, frames_per_window):
-            stop = min(start + frames_per_window, len(asegment))
+        num_frames = len(asegment)
+        # zero-pad the tail so that the last model window is complete as well
+        asegment = np.pad(asegment, (0, -num_frames % frames_per_model_window))
+        speech_probs = []
+        for start in range(0, len(asegment), frames_per_model_window):
             try:
-                speech_prob = model(
-                    asegment[start * bytes_per_frame : stop * bytes_per_frame],
-                    frame_rate,
-                ).item()
+                window = asegment[start : start + frames_per_model_window]
+                # the model is recurrent, so tracking gradients would leak memory
+                with torch.no_grad():
+                    speech_prob = model(torch.FloatTensor(window), frame_rate).item()
             except Exception:
                 nonlocal exception_logged
                 if not exception_logged:
                     exception_logged = True
                     logger.exception("exception occurred during speech detection")
                 speech_prob = 0.0
-                failures += 1
-            media_bstring.append(1.0 - (1.0 - speech_prob) * (1.0 - non_speech_label))
-        return np.array(media_bstring)
+            speech_probs.append(speech_prob)
+        # each output window takes the probability of the model window that contains
+        # its center (or its last frame, if the output window is cut off by the end)
+        centers = np.arange(0, num_frames, frames_per_window) + frames_per_window // 2
+        centers = np.minimum(centers, num_frames - 1)
+        media_bstring = np.array(speech_probs)[centers // frames_per_model_window]
+        return 1.0 - (1.0 - media_bstring) * (1.0 - non_speech_label)
 
     return _detect
 
@@ -312,8 +323,9 @@ def _make_fused_detector(
 ) -> Callable[[bytes], np.ndarray]:
     """Combine the webrtc and silero VADs into a single detector.
 
-    Requires the optional silero dependency (torch); a clear error is raised if
-    it is missing. ``fusion_strategy`` controls how the two are combined:
+    Requires the optional silero dependencies (torch and silero-vad); a clear
+    error is raised if they are missing. ``fusion_strategy`` controls how the two
+    are combined:
     ``intersection`` (speech only where both agree -- conservative),
     ``union`` (speech where either fires -- aggressive), or ``weighted``
     (default; ``0.6 * silero + 0.4 * webrtc``).

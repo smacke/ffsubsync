@@ -34,8 +34,9 @@ setup(
     include_package_data=True,
     install_requires=requirements,
     extras_require={
-        # Optional dependency for the silero / fused VAD backends.
-        'torch': ['torch'],
+        # Optional dependencies for the silero / fused VAD backends. torch 2.16 removed
+        # torch.jit.load, which silero-vad (6.3 and earlier) needs to load its model.
+        'torch': ['torch<2.16', 'silero-vad'],
     },
     entry_points={
         'console_scripts': [

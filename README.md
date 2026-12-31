@@ -243,9 +243,9 @@ If the sync fails, the following recourses are available:
   noisy audio. The strategy can be tuned: `--vad=fused:intersection`
   (conservative -- speech only where both agree), `--vad=fused:union`
   (aggressive -- speech where either fires), or `--vad=fused:weighted` (the
-  default). These options require the optional silero dependency, which itself
-  requires PyTorch; install both with `pip install ffsubsync[torch]` (or just
-  `pip install torch`). torch is not installed with `ffsubsync` by default.
+  default). These options require PyTorch and the silero-vad package; install
+  both with `pip install ffsubsync[torch]`. They are not installed with
+  `ffsubsync` by default.
 - For a video with no subtitles to borrow from, try transcribing the audio with
   [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and using the transcript
   as the reference: `--whisper-weights ~/whisper.cpp/models/ggml-base.en.bin`.
