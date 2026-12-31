@@ -36,7 +36,9 @@ class FFTAligner(TransformerMixin):
             return convolve
 
         def _offset_to_index(offset):
-            return len(convolve) - 1 + offset - len(substring)
+            # a negative index would make the slices below count from the end of
+            # the array, discarding valid offsets instead of extreme ones
+            return max(0, len(convolve) - 1 + offset - len(substring))
 
         convolve[: _offset_to_index(-self.max_offset_samples)] = float("-inf")
         convolve[_offset_to_index(self.max_offset_samples) :] = float("-inf")

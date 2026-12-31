@@ -25,3 +25,14 @@ def test_fft_alignment(s1, s2, true_offset):
 def test_fft_alignment_rejects_empty_speech(refstring, substring):
     with pytest.raises(FailedToFindAlignmentException, match="empty speech data"):
         FFTAligner().fit(refstring, substring)
+
+
+@pytest.mark.parametrize("num_samples", [2000, 3000, 4000, 6000, 9000])
+def test_fft_alignment_max_offset_larger_than_input(num_samples):
+    # the limit is well above the true offset, so it should never change the result
+    rng = np.random.RandomState(0)
+    true_offset = 200
+    refstring = np.repeat(rng.randint(0, 2, size=num_samples // 50), 50)
+    substring = np.concatenate([refstring[true_offset:], np.zeros(true_offset)])
+    aligner = FFTAligner(max_offset_samples=6000)
+    assert aligner.fit_transform(refstring, substring) == true_offset
