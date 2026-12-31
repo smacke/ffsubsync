@@ -54,15 +54,17 @@ The optional torch extra
 ------------------------
 
 The neural ``silero`` and ``fused`` voice-activity detectors (see
-:ref:`vad-backends`) require `PyTorch <https://pytorch.org/>`_, which is **not**
-installed by default because it is large. Pull it in with the ``torch`` extra:
+:ref:`vad-backends`) require `PyTorch <https://pytorch.org/>`_ and the
+`silero-vad <https://pypi.org/project/silero-vad/>`_ package, which are **not**
+installed by default because PyTorch is large. Pull them in with the ``torch``
+extra:
 
 .. code-block:: console
 
    $ pip install "ffsubsync[torch]"
 
-or install ``torch`` yourself alongside a plain ffsubsync install. The default
-WebRTC detector needs none of this.
+or install ``"torch<2.16"`` and ``silero-vad`` yourself alongside a plain ffsubsync
+install. The default WebRTC detector needs none of this.
 
 Encoding detectors
 ------------------
