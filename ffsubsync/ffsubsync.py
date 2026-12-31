@@ -1097,8 +1097,8 @@ def add_cli_only_args(parser: argparse.ArgumentParser) -> None:
         help="Which voice activity detector to use for speech extraction "
         "(if using video / audio as a reference, default={default}). Choices: "
         "{choices}. The `fused` options combine webrtc and silero and require the "
-        "optional silero dependency (torch). With --whisper-weights this instead "
-        "takes a path to a ggml VAD model for whisper's optional audio "
+        "optional silero dependencies (torch, silero-vad). With --whisper-weights "
+        "this instead takes a path to a ggml VAD model for whisper's optional audio "
         "fragmentation.".format(
             default=DEFAULT_VAD, choices=", ".join(VAD_CHOICES)
         ),

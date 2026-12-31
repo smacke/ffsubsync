@@ -191,29 +191,33 @@ def _make_silero_detector(
 ) -> Callable[[bytes], np.ndarray]:
     try:
         import torch
+        from silero_vad import load_silero_vad
     except ImportError as e:
         logger.error(
-            "Error: the silero VAD requires PyTorch, which is not installed!\n"
-            "        Install it with `pip install ffsubsync[torch]`, or install\n"
-            "        torch directly with `pip install torch` (see https://pytorch.org\n"
-            "        for platform-specific instructions). torch is an optional\n"
-            "        dependency and is not installed with ffsubsync by default."
+            "Error: the silero VAD requires PyTorch and the silero-vad package,\n"
+            "        which are not both installed! Install them with\n"
+            "        `pip install ffsubsync[torch]` (see https://pytorch.org for\n"
+            "        platform-specific torch instructions). They are optional\n"
+            "        dependencies and are not installed with ffsubsync by default."
         )
         raise e
 
+    if frame_rate != 8000 and (frame_rate <= 0 or frame_rate % 16000 != 0):
+        raise ValueError(
+            "the silero VAD requires a frame rate of 8000 or a multiple of 16000, got %d"
+            % frame_rate
+        )
+
     window_duration = 1.0 / sample_rate  # duration in seconds
     frames_per_window = int(window_duration * frame_rate + 0.5)
-    # silero-vad v5+ only accepts windows of exactly 32 ms (512 samples at 16 kHz,
+    # silero-vad only accepts windows of exactly 32 ms (512 samples at 16 kHz,
     # 256 at 8 kHz; it decimates multiples of 16 kHz by itself), so the model can't
     # be run directly on the (10 ms) output windows
     frames_per_model_window = frame_rate * 32 // 1000
 
-    model, _ = torch.hub.load(
-        repo_or_dir="snakers4/silero-vad",
-        model="silero_vad",
-        force_reload=False,
-        onnx=False,
-    )
+    # the package ships the model, while torch.hub would download it on first use and
+    # ask for confirmation on stdin
+    model = load_silero_vad()
 
     exception_logged = False
 
@@ -319,8 +323,9 @@ def _make_fused_detector(
 ) -> Callable[[bytes], np.ndarray]:
     """Combine the webrtc and silero VADs into a single detector.
 
-    Requires the optional silero dependency (torch); a clear error is raised if
-    it is missing. ``fusion_strategy`` controls how the two are combined:
+    Requires the optional silero dependencies (torch and silero-vad); a clear
+    error is raised if they are missing. ``fusion_strategy`` controls how the two
+    are combined:
     ``intersection`` (speech only where both agree -- conservative),
     ``union`` (speech where either fires -- aggressive), or ``weighted``
     (default; ``0.6 * silero + 0.4 * webrtc``).
