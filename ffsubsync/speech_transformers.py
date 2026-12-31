@@ -203,7 +203,10 @@ def _make_silero_detector(
 
     window_duration = 1.0 / sample_rate  # duration in seconds
     frames_per_window = int(window_duration * frame_rate + 0.5)
-    bytes_per_frame = 1
+    # silero-vad v5+ only accepts windows of exactly 32 ms (512 samples at 16 kHz,
+    # 256 at 8 kHz; it decimates multiples of 16 kHz by itself), so the model can't
+    # be run directly on the (10 ms) output windows
+    frames_per_model_window = frame_rate * 32 // 1000
 
     model, _ = torch.hub.load(
         repo_or_dir="snakers4/silero-vad",
@@ -216,25 +219,29 @@ def _make_silero_detector(
 
     def _detect(asegment) -> np.ndarray:
         asegment = np.frombuffer(asegment, np.int16).astype(np.float32) / (1 << 15)
-        asegment = torch.FloatTensor(asegment)
-        media_bstring = []
-        failures = 0
-        for start in range(0, len(asegment) // bytes_per_frame, frames_per_window):
-            stop = min(start + frames_per_window, len(asegment))
+        num_frames = len(asegment)
+        # zero-pad the tail so that the last model window is complete as well
+        asegment = np.pad(asegment, (0, -num_frames % frames_per_model_window))
+        speech_probs = []
+        for start in range(0, len(asegment), frames_per_model_window):
             try:
-                speech_prob = model(
-                    asegment[start * bytes_per_frame : stop * bytes_per_frame],
-                    frame_rate,
-                ).item()
+                window = asegment[start : start + frames_per_model_window]
+                # the model is recurrent, so tracking gradients would leak memory
+                with torch.no_grad():
+                    speech_prob = model(torch.FloatTensor(window), frame_rate).item()
             except Exception:
                 nonlocal exception_logged
                 if not exception_logged:
                     exception_logged = True
                     logger.exception("exception occurred during speech detection")
                 speech_prob = 0.0
-                failures += 1
-            media_bstring.append(1.0 - (1.0 - speech_prob) * (1.0 - non_speech_label))
-        return np.array(media_bstring)
+            speech_probs.append(speech_prob)
+        # each output window takes the probability of the model window that contains
+        # its center (or its last frame, if the output window is cut off by the end)
+        centers = np.arange(0, num_frames, frames_per_window) + frames_per_window // 2
+        centers = np.minimum(centers, num_frames - 1)
+        media_bstring = np.array(speech_probs)[centers // frames_per_model_window]
+        return 1.0 - (1.0 - media_bstring) * (1.0 - non_speech_label)
 
     return _detect
 
